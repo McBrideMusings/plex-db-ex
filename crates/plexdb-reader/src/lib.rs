@@ -75,7 +75,7 @@ pub use model::{
 pub use phrase::{MAX_UNUSED_DAYS, PhraseCache, cached_vector};
 use rows::{fetch, page};
 pub use schema::{SUPPORTED_FRAMES_VERSION, SUPPORTED_READER_SHAPE, check_frames, check_store};
-pub use search::{Capabilities, Search, ShotHit, ShotSearch};
+pub use search::{Capabilities, Search, ShotHit, ShotSearch, title_vectors};
 pub use url::Url;
 
 /// A title watched less than half a season contributes nothing. Hu, Koren &

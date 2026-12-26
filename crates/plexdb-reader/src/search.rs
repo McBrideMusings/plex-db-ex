@@ -22,6 +22,18 @@ use crate::phrase::IndexModel;
 /// Midjourney's `--no` weight: what a negative subtracts when the caller gives none.
 const DEFAULT_WEIGHT: f32 = 0.5;
 
+/// Select `columns` (of `v`) for one title's Frame vectors, `?1` the item id; `schema` is
+/// `""` or the attached name with its dot.
+// By rowid: `frame_vec WHERE item_id = ?` scans the whole vec0 table, holding the read lock
+// past the harvester's busy timeout. CROSS JOIN fixes the join order.
+pub fn title_vectors(columns: &str, schema: &str) -> String {
+    format!(
+        "SELECT {columns} FROM {schema}frame_vec_rowids r \
+         CROSS JOIN {schema}frame_vec_chunks k ON k.chunk_id = r.chunk_id \
+         CROSS JOIN {schema}frame_vec v ON v.rowid = r.rowid WHERE k.partition00 = ?1"
+    )
+}
+
 /// One search: a Phrase over a pool of titles, with optional negatives.
 #[derive(Debug, Clone, Copy)]
 pub struct Search<'a> {
@@ -309,7 +321,7 @@ impl Reader {
     fn shots_of(&self, row: &IndexRow, vectors: &[Vec<f32>]) -> Result<Vec<ShotHit>, ReaderError> {
         let mut stmt = self
             .conn
-            .prepare("SELECT shot_ix, t_ms, vec FROM frames.frame_vec WHERE item_id = ?1")?;
+            .prepare(&title_vectors("v.shot_ix, v.t_ms, v.vec", "frames."))?;
         let mut frames: Vec<(i64, u64, Vec<i8>)> = stmt
             .query_map((row.item_id.as_str(),), |r| {
                 let blob: Vec<u8> = r.get(2)?;

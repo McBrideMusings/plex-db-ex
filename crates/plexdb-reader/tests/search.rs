@@ -926,3 +926,27 @@ fn an_answer_naming_no_model_is_accepted() {
         .search_shots(&search(&POOL, "cat"))
         .expect("an unnamed model is not a mismatch");
 }
+
+#[test]
+fn title_vectors_reads_exactly_one_titles_rows() {
+    let fx = fixture();
+    let conn = Connection::open(&fx.frames).expect("open frames.db");
+    for (id, rows) in [
+        ("imdb:a", 4),
+        ("imdb:b", 1),
+        ("imdb:d", 6),
+        ("imdb:none", 0),
+    ] {
+        let found: i64 = conn
+            .query_row(
+                &format!(
+                    "SELECT count(*) FROM ({})",
+                    plexdb_reader::title_vectors("v.t_ms", "")
+                ),
+                [id],
+                |row| row.get(0),
+            )
+            .expect("count");
+        assert_eq!(found, rows, "{id}");
+    }
+}

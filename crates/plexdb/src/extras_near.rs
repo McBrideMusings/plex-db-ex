@@ -86,7 +86,7 @@ fn load_frames(
     item_id: &str,
     last_ms: i64,
 ) -> Result<Option<Frames>, StoreError> {
-    let mut stmt = frames.prepare("SELECT vec FROM frame_vec WHERE item_id = ?1")?;
+    let mut stmt = frames.prepare(&plexdb_reader::title_vectors("v.vec", ""))?;
     let blobs: Vec<Vec<u8>> = stmt
         .query_map([item_id], |row| row.get(0))?
         .collect::<Result<_, _>>()?;
