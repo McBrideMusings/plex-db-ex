@@ -39,6 +39,9 @@ pub enum ReaderError {
         supported_shape: i64,
     },
 
+    #[error("there is no line index: run `plexdb harvest-lines` with PLEXDB_FRAMES_DIR set")]
+    NoLines,
+
     #[error("store query failed: {0}")]
     Query(#[from] rusqlite::Error),
 

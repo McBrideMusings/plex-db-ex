@@ -24,6 +24,7 @@ url = { workspace = true }
 # A request path's segments are decoded one at a time, after splitting on `/`, so a
 # keyword holding an encoded `/` stays one segment.
 percent-encoding = "2"
+unicode-normalization = "0.1"
 
 [dev-dependencies]
 # The writer's schema chain: the tests build their stores with it, and pin

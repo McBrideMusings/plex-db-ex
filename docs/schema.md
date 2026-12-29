@@ -2461,3 +2461,14 @@ Two rules that are easy to break by accident:
 No schema. A per-user weighted attribute vector is recomputed per generation pass and never
 stored, because watch history changes constantly and invalidation is more work than
 recomputation. Revisit only if profiling says otherwise.
+
+## Line index (`lines.db`)
+
+A second file in `PLEXDB_FRAMES_DIR`, rebuilt from the library's subtitles by `harvest-lines`; it is
+never snapshotted or backed up.
+
+| Table | Holds |
+|---|---|
+| `subtitle` | one row per subtitle file and title: `path`, `item_id`, `video` (as Plex names it), `mtime`, `size` |
+| `block` | 30 seconds of one subtitle: `cues` (`start_ms<TAB>line` per line) and `next`, the first cue after it |
+| `words` | the FTS5 index over each block's folded text, `rowid` = `block.id` |

@@ -44,6 +44,7 @@ pub mod frames_cmd;
 pub mod gated;
 pub mod harvest_audio;
 pub mod harvest_frames;
+pub mod harvest_lines;
 pub mod html;
 pub mod http;
 pub mod identity;

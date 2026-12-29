@@ -40,7 +40,7 @@ The examples below are real replies from the store pulled on 2026-11-18 (schema 
 | 404 | No route has the path; the title, account, keyword or tag is not in the store |
 | 405 | A `GET` route asked with another method, or `/searches` with anything but `POST` |
 | 429 | Eight store requests are already running; retry |
-| 503 | No snapshot published yet; the store's reader shape is not one this build reads; for `cuts`, `chapters` and `searches`, no Frame index (`PLEXDB_FRAMES_DIR` unset or no `frames.db`); for `searches`, no encoder configured or the encoder failed |
+| 503 | No snapshot published yet; the store's reader shape is not one this build reads; for `cuts`, `chapters` and `searches`, no Frame index (`PLEXDB_FRAMES_DIR` unset or no `frames.db`); for `searches`, no encoder configured or the encoder failed; for `lines`, no Line index yet |
 
 ```json
 {"error":"limit must be a whole number from 1 to 1000, got \"5000\""}
@@ -110,6 +110,7 @@ facts.
 | [`/keyword-pairs`](#keyword-pairs) | `decision`, `limit`, `after` | page of Pair |
 | [`/tags/{tag}/neighbours`](#tag-neighbours) | `kind` (required) | `[Neighbour]` |
 | [`/capabilities`](#capabilities) | — | `{"search": bool}` |
+| [`/lines`](#spoken-lines) | `q` (required), `item`, `limit` | `[Line]` |
 | [`POST /searches`](#searches) | JSON body | ShotSearch |
 
 Organized extras are served by `/api/extras/items` and `/api/extras/fields`, which are part of the
@@ -334,6 +335,22 @@ carrying the neighbour. A tag the network does not hold is a 404. (3 of them:)
  {"tag":"crime drug and gangster","shared":85,"df":751},
  {"tag":"drama","shared":78,"df":4898}]
 ```
+
+## Spoken lines
+
+`GET /lines?q=turbo+time` — the lines of the library's English sidecar subtitles that hold every word
+of `q`, without regard to case, accents or apostrophes: lines with the words in that order first.
+`item` narrows to one title, `limit` is 100 when absent. `file` is the video as Plex names it.
+
+```json
+[{"item_id":"imdb:tt0116705","file":"/movies/Jingle All the Way (1996)/Jingle All the Way.mkv","start_ms":1500,"text":"It's Turbo Time!"}]
+```
+
+This is a search: it answers its `limit` best lines and takes no cursor. A phrase that runs from one
+cue into the next is found at the cue it starts in.
+
+`plexdb harvest-lines`, a sweep step, fills `lines.db` in `PLEXDB_FRAMES_DIR`, reading only new or
+changed subtitles. Before its first run the route answers 503.
 
 ## The Frame index
 

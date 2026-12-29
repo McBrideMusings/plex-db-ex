@@ -49,6 +49,9 @@
     "check-files (22): straight after media-walk (21), which writes the parts it reads, and before",
     "record-panels so a panel counting file verdicts sees tonight's; best-effort, because a verdict",
     "is a fact about a file, not something a library is published from.",
+    "harvest-lines (89): after every writer of the store, since its first pass reads every",
+    "subtitle and nothing should wait on it; best-effort, because without PLEXDB_FRAMES_DIR it",
+    "is skipped and a missed pass is read the next night.",
     "record-panels (23): right after check-files, so a panel counting file verdicts sees tonight's;",
     "best-effort, because a panel's history is a convenience for a chart, not something a library",
     "is published from.",
@@ -100,6 +103,7 @@
     {"name": "judge-keyword-roles", "order": 66, "policy": "best-effort"},
     {"name": "refresh-map", "order": 67, "policy": "best-effort"},
     {"name": "refresh-tagnetwork", "order": 68, "policy": "best-effort"},
+    {"name": "harvest-lines", "order": 89, "policy": "best-effort"},
     {"name": "publish", "order": 90, "policy": "required"}
   ],
   "servers": ["explore"],

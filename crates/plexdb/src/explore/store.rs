@@ -25,7 +25,8 @@ use crate::pyjson::Json;
 pub(super) const STORE_SLOTS: usize = 8;
 
 /// The first path segment of every store route.
-const ROOTS: [&str; 10] = [
+const ROOTS: [&str; 11] = [
+    "lines",
     "items",
     "plays",
     "accounts",
@@ -111,7 +112,7 @@ fn reader(app: &App, needs: Needs) -> Result<Reader, ExploreError> {
     // A missing store is the 503 every route gives, not the reader's open error.
     app.generation()?;
     let (frames, phrases) = match needs {
-        Needs::Store => (None, None),
+        Needs::Store | Needs::Lines => (None, None),
         Needs::Frames => (Some(app.search.frames_file()?), None),
         Needs::Search => {
             let frames = app.search.frames_file()?;
@@ -127,7 +128,12 @@ fn reader(app: &App, needs: Needs) -> Result<Reader, ExploreError> {
             Err(other) => return Err(other),
         },
     };
-    Reader::open(&app.store, frames.as_deref(), phrases).map_err(explore_error)
+    let lines = (needs == Needs::Lines)
+        .then(|| app.search.lines_file())
+        .flatten();
+    Reader::open(&app.store, frames.as_deref(), phrases)
+        .map(|reader| reader.with_lines(lines))
+        .map_err(explore_error)
 }
 
 /// A search's log names its pool's size and its phrases, never the pool itself.

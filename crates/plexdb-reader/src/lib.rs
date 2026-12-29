@@ -54,6 +54,7 @@
 
 mod call;
 mod error;
+pub mod lines;
 mod model;
 mod phrase;
 mod rows;
@@ -144,9 +145,18 @@ pub struct Reader {
     /// Whether `frames.db` is attached as the `frames` schema.
     frames: bool,
     phrases: Option<PhraseCache>,
+    /// `lines.db`, when `/lines` is to be answered.
+    lines: Option<std::path::PathBuf>,
 }
 
 impl Reader {
+    /// Answer `/lines` from the index at `path`.
+    #[must_use]
+    pub fn with_lines(mut self, path: Option<std::path::PathBuf>) -> Self {
+        self.lines = path;
+        self
+    }
+
     /// Open the store at `snapshot` read-only, and attach `frames` (ADR-0024)
     /// read-only when one is given.
     ///
@@ -185,6 +195,7 @@ impl Reader {
             conn,
             frames: frames.is_some(),
             phrases,
+            lines: None,
         })
     }
 

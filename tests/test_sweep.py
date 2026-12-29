@@ -55,6 +55,7 @@ EXPECTED_SWEEP = [
     ("judge-keyword-roles", Step.BEST_EFFORT),
     ("refresh-map", Step.BEST_EFFORT),
     ("refresh-tagnetwork", Step.BEST_EFFORT),
+    ("harvest-lines", Step.BEST_EFFORT),
     ("publish", Step.REQUIRED),
 ]
 

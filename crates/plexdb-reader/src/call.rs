@@ -145,6 +145,12 @@ pub enum Call {
         tag: String,
     },
     Capabilities,
+    /// `GET /lines`: the spoken lines holding the words of `q`.
+    Lines {
+        query: String,
+        item: Option<String>,
+        limit: usize,
+    },
     /// [`Reader::search_drawn`]: the ranking, or with `draw` the `draw` picks.
     Search {
         pool: Vec<String>,
@@ -168,6 +174,8 @@ pub enum Needs {
     Search,
     /// Whatever there is: the answer reports which.
     Any,
+    /// The store and `lines.db`.
+    Lines,
 }
 
 fn bad(message: impl Into<String>) -> ReaderError {
@@ -475,6 +483,14 @@ impl Call {
                     tag: text_segment("tag", tag)?,
                 }
             }
+            ["lines"] => {
+                let q = q(&["q", "item", "limit"])?;
+                Call::Lines {
+                    query: q.required("q")?,
+                    item: q.text("item")?,
+                    limit: q.page()?.limit,
+                }
+            }
             ["capabilities"] => {
                 q(&[])?;
                 Call::Capabilities
@@ -493,6 +509,7 @@ impl Call {
             Call::Search { .. } => Needs::Search,
             Call::Cuts { .. } | Call::Chapters { .. } => Needs::Frames,
             Call::Capabilities => Needs::Any,
+            Call::Lines { .. } => Needs::Lines,
             _ => Needs::Store,
         }
     }
@@ -711,6 +728,10 @@ impl Reader {
                 text(&self.tag_neighbours(kind, tag)?)
             }
             Call::Capabilities => text(&self.capabilities()),
+            Call::Lines { query, item, limit } => {
+                let path = self.lines.as_deref().ok_or(ReaderError::NoLines)?;
+                text(&crate::lines::search(path, query, item.as_deref(), *limit)?)
+            }
             Call::Search {
                 pool,
                 phrase,

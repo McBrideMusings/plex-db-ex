@@ -26,6 +26,7 @@ rusqlite = { workspace = true, features = ["hooks", "limits"] }
 serde_json = { workspace = true, features = ["preserve_order"] }
 # Extras filename parsers (plex-db-ex-lyp.16): a rule is a regex with named groups.
 regex = "1.11"
+encoding_rs = "0.8"
 # Extras scraper folders (plex-db-ex-lyp.17): each holds a `scraper.toml`.
 toml = "1.1"
 sha2 = "0.10"

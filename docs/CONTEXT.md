@@ -202,6 +202,11 @@ Every title's Cuts and the vectors of its sampled frames — one per Shot, and o
 inside longer ones — held in `frames.db` and rebuilt from the library's video files, which Plex names.
 _Avoid_: embeddings, frame cache
 
+**Line index**:
+The spoken lines of each title's English sidecar subtitle, held in `lines.db` beside the Frame
+index and rebuilt from the library's files by `harvest-lines`.
+_Avoid_: transcript store, subtitle database
+
 **Frame harvester**:
 The long-running `plexdb harvest-frames` run that fills the Frame index during configured
 hours, a person's queued titles first.

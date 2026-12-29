@@ -125,7 +125,10 @@ fn open(args: &Args) -> Result<Reader, Failure> {
         }),
         _ => None,
     };
-    Ok(Reader::open(snapshot, frames.as_deref(), phrases)?)
+    let lines = env("PLEXDB_FRAMES_DIR")
+        .map(|d| PathBuf::from(d).join("lines.db"))
+        .filter(|path| path.is_file());
+    Ok(Reader::open(snapshot, frames.as_deref(), phrases)?.with_lines(lines))
 }
 
 fn run(raw: Vec<String>) -> Result<String, Failure> {

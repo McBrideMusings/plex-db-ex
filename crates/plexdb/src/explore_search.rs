@@ -442,6 +442,12 @@ impl Tab {
 
     // -- configuration, shown to the person ------------------------------------------
 
+    /// `lines.db` beside `frames.db`, when `harvest-lines` has made it.
+    pub(crate) fn lines_file(&self) -> Option<PathBuf> {
+        let path = self.config.frames_dir.as_ref()?.join("lines.db");
+        path.is_file().then_some(path)
+    }
+
     pub(crate) fn frames_file(&self) -> Result<PathBuf, ExploreError> {
         let Some(path) = self.config.frames_path() else {
             return Err(unavailable(
