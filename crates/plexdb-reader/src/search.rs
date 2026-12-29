@@ -339,14 +339,7 @@ impl Reader {
             )?
             .query_map((wanted,), |r| r.get(0))?
             .collect::<Result<_, _>>()?;
-        let mut stmt = self.conn.prepare(
-            "SELECT k.partition00, k.size, k.validity, v.vectors, t.data, s.data \
-             FROM frames.frame_vec_chunks k \
-             CROSS JOIN frames.frame_vec_vector_chunks00 v ON v.rowid = k.chunk_id \
-             CROSS JOIN frames.frame_vec_metadatachunks00 t ON t.rowid = k.chunk_id \
-             CROSS JOIN frames.frame_vec_metadatachunks01 s ON s.rowid = k.chunk_id \
-             WHERE k.chunk_id IN (SELECT value FROM json_each(?1))",
-        )?;
+        let mut stmt = self.conn.prepare(CHUNK_READ)?;
         let mut out: HashMap<String, Vec<Scored>> = HashMap::new();
         // The harvester writes only while no read is open, so no statement holds the whole scan.
         for batch in held_in.chunks(CHUNKS_PER_READ) {
@@ -434,6 +427,15 @@ impl Reader {
         Ok(hits)
     }
 }
+
+/// `vec0` declares its data tables' `rowid` with no type, so they are looked up through their own
+/// index only when the chunk id loses its INTEGER affinity (`+`). Without it each is scanned whole.
+const CHUNK_READ: &str = "SELECT k.partition00, k.size, k.validity, v.vectors, t.data, s.data \
+     FROM frames.frame_vec_chunks k \
+     CROSS JOIN frames.frame_vec_vector_chunks00 v ON v.rowid = +k.chunk_id \
+     CROSS JOIN frames.frame_vec_metadatachunks00 t ON t.rowid = +k.chunk_id \
+     CROSS JOIN frames.frame_vec_metadatachunks01 s ON s.rowid = +k.chunk_id \
+     WHERE k.chunk_id IN (SELECT value FROM json_each(?1))";
 
 /// A `vec0` chunk holds 1,024 frames.
 const CHUNKS_PER_READ: usize = 32;
@@ -541,5 +543,40 @@ impl SplitMix64 {
     /// Uniform in `[0, 1)`.
     fn unit(&mut self) -> f64 {
         (self.next() >> 11) as f64 / (1u64 << 53) as f64
+    }
+}
+
+#[cfg(test)]
+mod chunk_read_tests {
+    use super::CHUNK_READ;
+
+    #[test]
+    fn a_chunk_is_looked_up_and_never_found_by_scanning() {
+        let conn = rusqlite::Connection::open_in_memory().expect("memory");
+        // The shadow tables as sqlite-vec 0.1.9 declares them.
+        conn.execute_batch(
+            "ATTACH ':memory:' AS frames;
+             CREATE TABLE frames.frame_vec_chunks (chunk_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 size INTEGER NOT NULL, sequence_id integer, partition00, validity BLOB NOT NULL,
+                 rowids BLOB NOT NULL);
+             CREATE TABLE frames.frame_vec_vector_chunks00 (rowid PRIMARY KEY, vectors BLOB NOT NULL);
+             CREATE TABLE frames.frame_vec_metadatachunks00 (rowid PRIMARY KEY, data BLOB NOT NULL);
+             CREATE TABLE frames.frame_vec_metadatachunks01 (rowid PRIMARY KEY, data BLOB NOT NULL);",
+        )
+        .expect("tables");
+        let plan: Vec<String> = conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {CHUNK_READ}"))
+            .expect("plan")
+            .query_map(["[1]"], |row| row.get(3))
+            .expect("rows")
+            .collect::<Result<_, _>>()
+            .expect("text");
+        for table in ["k", "v", "t", "s"] {
+            assert!(
+                plan.iter()
+                    .any(|line| line.starts_with(&format!("SEARCH {table} "))),
+                "{plan:?}"
+            );
+        }
     }
 }
