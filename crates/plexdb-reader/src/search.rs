@@ -458,13 +458,29 @@ fn similarities(vec: &[u8], queries: &[Vec<f32>]) -> Vec<f32> {
             if norm == 0.0 || q.len() != vec.len() {
                 return 0.0;
             }
-            q.iter()
-                .zip(vec)
-                .map(|(a, &b)| a * f32::from(b as i8))
-                .sum::<f32>()
-                / norm
+            dot(q, vec) / norm
         })
         .collect()
+}
+
+/// Summed in separate lanes: the compiler cannot vectorise one running float total, and a
+/// library search does this 1.3 billion times.
+fn dot(q: &[f32], vec: &[u8]) -> f32 {
+    const LANES: usize = 16;
+    let mut sums = [0.0f32; LANES];
+    let (heads, bytes) = (q.chunks_exact(LANES), vec.chunks_exact(LANES));
+    let tail: f32 = heads
+        .remainder()
+        .iter()
+        .zip(bytes.remainder())
+        .map(|(a, &b)| a * f32::from(b as i8))
+        .sum();
+    for (a, b) in heads.zip(bytes) {
+        for i in 0..LANES {
+            sums[i] += a[i] * f32::from(b[i] as i8);
+        }
+    }
+    sums.iter().sum::<f32>() + tail
 }
 
 fn draw(shots: &[ShotHit], n: usize, seed: u64) -> Vec<ShotHit> {
