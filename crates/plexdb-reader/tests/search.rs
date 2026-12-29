@@ -538,6 +538,45 @@ fn draw_is_repeatable_by_seed_and_varies_across_seeds() {
 }
 
 #[test]
+fn a_title_of_more_than_one_chunk_is_read_whole_and_without_its_removed_frames() {
+    let fx = fixture();
+    let conn = Connection::open(&fx.frames).expect("frames");
+    let before: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM frame_vec WHERE item_id = 'imdb:close'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("count");
+    for i in 0..1500_i64 {
+        conn.execute(
+            "INSERT INTO frame_vec (item_id, t_ms, shot_ix, vec) VALUES ('imdb:close', ?1, 0, vec_int8(?2))",
+            (10 + i, int8(&[(0, 100)])),
+        )
+        .expect("frame");
+    }
+    conn.execute(
+        "DELETE FROM frame_vec WHERE item_id = 'imdb:close' AND t_ms = 10",
+        [],
+    )
+    .expect("delete");
+    drop(conn);
+    let encoder = FakeEncoder::start();
+    let found = fx
+        .reader(&encoder.url)
+        .search_shots(&search(&["imdb:close"], "cat"))
+        .expect("search");
+    let frames: usize = found.shots.iter().map(|s| s.frames.len()).sum();
+    assert_eq!(frames, usize::try_from(before).expect("count") + 1499);
+    assert!(
+        found
+            .shots
+            .iter()
+            .all(|s| s.frames.iter().all(|(t, _)| *t != 10))
+    );
+}
+
+#[test]
 fn draw_without_a_temperature_is_the_top_n() {
     let fx = fixture();
     let enc = FakeEncoder::start();

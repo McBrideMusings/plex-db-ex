@@ -76,6 +76,11 @@ fn world(dir: &Path) -> PathBuf {
         )
         .expect("member");
     }
+    conn.execute(
+        "INSERT INTO media_part (part_id, item_id, rating_key, file, size, duration_ms, fetched_at) VALUES (11, 'imdb:tt1', '1', '/media/movies/One.mkv', 1, 10000, 'x')",
+        [],
+    )
+    .expect("part");
     let frames_dir = dir.join("frames");
     let frames_path = frames_dir.join("frames.db");
     migrate(&frames_path).expect("frames.db");
@@ -358,6 +363,45 @@ fn header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
 }
 
 #[test]
+fn a_bonus_video_is_returned_with_its_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let frames_dir = world(dir.path());
+    rusqlite::Connection::open(dir.path().join("plexdb.db"))
+        .expect("store")
+        .execute_batch(
+            "INSERT INTO extra_library (name, root, type, declared_at) VALUES ('clips', '/media/clips', 'extra', 'x');
+             INSERT INTO extra_item (item_id, library, organized, first_seen) VALUES ('imdb:tt2', 'clips', 1, 'x');
+             INSERT INTO extra_file (path, item_id, primary_file, first_seen, last_seen)
+                 VALUES ('/media/clips/Two.mkv', 'imdb:tt2', 1, 'x', 'x');",
+        )
+        .expect("extra");
+    // A title indexed from an extra has no Plex part.
+    open_frames(&frames_dir.join("frames.db"))
+        .expect("open frames")
+        .execute(
+            "UPDATE frame_index_state SET part_id = NULL WHERE item_id = 'imdb:tt2'",
+            [],
+        )
+        .expect("state");
+    let explorer = Explorer::start(
+        dir.path(),
+        &frames_dir,
+        &dir.path().join("media"),
+        &encoder(Arc::new(AtomicBool::new(false))),
+        &plex(),
+    );
+    let (status, out) = explorer.post("/api/search/run", &json!({"phrase": "sunny firefight"}));
+    assert_eq!(status, 200, "{out}");
+    let shot = out["shots"]
+        .as_array()
+        .expect("shots")
+        .iter()
+        .find(|shot| shot["item_id"] == "imdb:tt2")
+        .expect("La Haine");
+    assert_eq!(shot["file"], "/media/clips/Two.mkv");
+}
+
+#[test]
 fn the_search_tab_answers_as_the_python_tab_does() {
     let dir = tempfile::tempdir().expect("tempdir");
     let frames_dir = world(dir.path());
@@ -516,6 +560,7 @@ fn the_search_tab_answers_as_the_python_tab_does() {
         ),
         (Some(1), Some("imdb:tt1"), Some(11))
     );
+    assert_eq!(top["file"], "/media/movies/One.mkv");
     assert_eq!(
         (
             top["in_ms"].as_i64(),

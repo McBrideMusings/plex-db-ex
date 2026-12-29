@@ -40,12 +40,14 @@ fn the_analyzer_process_runs_niced_single_threaded_and_reports_a_failure_by_its_
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let script = dir.path().join("analyze.sh");
+    // `ps` prints "-" for the nice value of a SCHED_IDLE process, so Linux reads /proc.
     std::fs::write(
         &script,
         "#!/bin/sh\n\
          case \"$1\" in *bad*) echo 'no audio stream' >&2; exit 3;; esac\n\
          printf '{\"file\": \"%s\", \"omp\": \"%s\", \"openblas\": \"%s\", \"nice\": %s}\\n' \
-         \"$1\" \"$OMP_NUM_THREADS\" \"$OPENBLAS_NUM_THREADS\" \"$(ps -o ni= -p $$)\"\n",
+         \"$1\" \"$OMP_NUM_THREADS\" \"$OPENBLAS_NUM_THREADS\" \
+         \"$(if [ -r /proc/$$/stat ]; then cut -d' ' -f19 /proc/$$/stat; else ps -o ni= -p $$; fi)\"\n",
     )
     .unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();

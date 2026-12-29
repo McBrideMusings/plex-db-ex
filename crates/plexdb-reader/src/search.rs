@@ -10,7 +10,7 @@
 //! uniform scale the harvester chose, and dividing by its own length makes the
 //! result the cosine whatever that scale was.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use rusqlite::params_from_iter;
 use serde::Serialize;
@@ -150,8 +150,10 @@ impl Reader {
                         dims,
                     },
                 )?;
+                let mut frames = self.score_frames(&rows, &vectors)?;
                 for row in &rows {
-                    hits.extend(self.shots_of(row, &vectors)?);
+                    let title = frames.remove(row.item_id.as_str()).unwrap_or_default();
+                    hits.extend(self.shots_of(row, title, vectors.len())?);
                 }
                 model.to_string()
             }
@@ -316,36 +318,99 @@ impl Reader {
             .collect()
     }
 
-    /// Every Shot of one title, scored against the Phrase and each negative.
-    /// `vectors[0]` is the Phrase, the rest are the negatives in order.
-    fn shots_of(&self, row: &IndexRow, vectors: &[Vec<f32>]) -> Result<Vec<ShotHit>, ReaderError> {
-        let mut stmt = self
+    /// Every stored frame of the `rows` titles scored against each of `vectors`, by title.
+    ///
+    /// Read from `vec0`'s own chunk tables. Asked a title at a time, or a row at a time through the
+    /// virtual table, a search of a whole library reads the index once per title.
+    fn score_frames(
+        &self,
+        rows: &[IndexRow],
+        vectors: &[Vec<f32>],
+    ) -> Result<HashMap<String, Vec<Scored>>, ReaderError> {
+        let dims: HashMap<&str, usize> =
+            rows.iter().map(|r| (r.item_id.as_str(), r.dims)).collect();
+        let wanted = serde_json::to_string(&dims.keys().collect::<Vec<_>>())
+            .expect("a list of strings is JSON");
+        let held_in: Vec<i64> = self
             .conn
-            .prepare(&title_vectors("v.shot_ix, v.t_ms, v.vec", "frames."))?;
-        let mut frames: Vec<(i64, u64, Vec<i8>)> = stmt
-            .query_map((row.item_id.as_str(),), |r| {
-                let blob: Vec<u8> = r.get(2)?;
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    u64::try_from(r.get::<_, i64>(1)?).unwrap_or(0),
-                    blob.into_iter().map(|b| b as i8).collect(),
-                ))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        frames.sort_by_key(|(shot_ix, t_ms, _)| (*shot_ix, *t_ms));
+            .prepare(
+                "SELECT chunk_id FROM frames.frame_vec_chunks \
+                 WHERE partition00 IN (SELECT value FROM json_each(?1))",
+            )?
+            .query_map((wanted,), |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        let mut stmt = self.conn.prepare(
+            "SELECT k.partition00, k.size, k.validity, v.vectors, t.data, s.data \
+             FROM frames.frame_vec_chunks k \
+             CROSS JOIN frames.frame_vec_vector_chunks00 v ON v.rowid = k.chunk_id \
+             CROSS JOIN frames.frame_vec_metadatachunks00 t ON t.rowid = k.chunk_id \
+             CROSS JOIN frames.frame_vec_metadatachunks01 s ON s.rowid = k.chunk_id \
+             WHERE k.chunk_id IN (SELECT value FROM json_each(?1))",
+        )?;
+        let mut out: HashMap<String, Vec<Scored>> = HashMap::new();
+        // The harvester writes only while no read is open, so no statement holds the whole scan.
+        for batch in held_in.chunks(CHUNKS_PER_READ) {
+            let batch = serde_json::to_string(batch).expect("a list of numbers is JSON");
+            let mut chunks = stmt.query((batch,))?;
+            while let Some(chunk) = chunks.next()? {
+                let item_id: String = chunk.get(0)?;
+                let size = usize::try_from(chunk.get::<_, i64>(1)?).unwrap_or(0);
+                let validity = chunk.get_ref(2)?.as_blob().map_err(rusqlite::Error::from)?;
+                let held = chunk.get_ref(3)?.as_blob().map_err(rusqlite::Error::from)?;
+                let times = chunk.get_ref(4)?.as_blob().map_err(rusqlite::Error::from)?;
+                let shots = chunk.get_ref(5)?.as_blob().map_err(rusqlite::Error::from)?;
+                let expected = dims.get(item_id.as_str()).copied().unwrap_or(0);
+                let wide = held.len().checked_div(size).unwrap_or(0);
+                if wide != expected || wide == 0 || times.len() < size * 8 || shots.len() < size * 8
+                {
+                    return Err(ReaderError::InconsistentIndex {
+                        item_id,
+                        detail: format!("a {wide}-wide vector, index records {expected}"),
+                    });
+                }
+                let number = |data: &[u8], at: usize| {
+                    i64::from_le_bytes(data[at * 8..at * 8 + 8].try_into().expect("eight bytes"))
+                };
+                let title = out.entry(item_id).or_default();
+                for (slot, vec) in held.chunks_exact(wide).enumerate() {
+                    if validity
+                        .get(slot / 8)
+                        .is_none_or(|b| b & (1 << (slot % 8)) == 0)
+                    {
+                        continue;
+                    }
+                    title.push(Scored {
+                        shot_ix: number(shots, slot),
+                        t_ms: u64::try_from(number(times, slot)).unwrap_or(0),
+                        sims: similarities(vec, vectors),
+                    });
+                }
+            }
+        }
+        Ok(out)
+    }
 
+    /// The Shots of one title from its scored frames: each Shot's best frame against the Phrase and
+    /// each negative. `asked` is the Phrase and the negatives together.
+    fn shots_of(
+        &self,
+        row: &IndexRow,
+        mut frames: Vec<Scored>,
+        asked: usize,
+    ) -> Result<Vec<ShotHit>, ReaderError> {
+        frames.sort_by_key(|f| (f.shot_ix, f.t_ms));
         let bounds = self.shot_bounds(&row.item_id)?;
 
         let mut hits: Vec<ShotHit> = Vec::new();
         let mut current: Option<i64> = None;
-        for (shot_ix, t_ms, vec) in &frames {
-            if current != Some(*shot_ix) {
-                let ix = usize::try_from(*shot_ix)
+        for frame in &frames {
+            if current != Some(frame.shot_ix) {
+                let ix = usize::try_from(frame.shot_ix)
                     .ok()
                     .filter(|ix| *ix < bounds.len())
                     .ok_or_else(|| ReaderError::InconsistentIndex {
                         item_id: row.item_id.clone(),
-                        detail: format!("shot_ix {shot_ix} but {} shot(s)", bounds.len()),
+                        detail: format!("shot_ix {} but {} shot(s)", frame.shot_ix, bounds.len()),
                     })?;
                 hits.push(ShotHit {
                     item_id: row.item_id.clone(),
@@ -353,43 +418,53 @@ impl Reader {
                     out_ms: bounds[ix].1,
                     frames: Vec::new(),
                     phrase_sim: f32::NEG_INFINITY,
-                    negative_sims: vec![f32::NEG_INFINITY; vectors.len() - 1],
+                    negative_sims: vec![f32::NEG_INFINITY; asked - 1],
                     score: 0.0,
                     p: None,
                 });
-                current = Some(*shot_ix);
-            }
-            if vec.len() != row.dims {
-                return Err(ReaderError::InconsistentIndex {
-                    item_id: row.item_id.clone(),
-                    detail: format!("a {}-wide vector, index records {}", vec.len(), row.dims),
-                });
+                current = Some(frame.shot_ix);
             }
             let hit = hits.last_mut().expect("a shot was just pushed");
-            let norm = vec
-                .iter()
-                .map(|&x| f32::from(x) * f32::from(x))
-                .sum::<f32>()
-                .sqrt();
-            let sim = |q: &[f32]| -> f32 {
-                if norm == 0.0 || q.len() != vec.len() {
-                    return 0.0;
-                }
-                q.iter()
-                    .zip(vec)
-                    .map(|(a, &b)| a * f32::from(b))
-                    .sum::<f32>()
-                    / norm
-            };
-            let phrase_sim = sim(&vectors[0]);
-            hit.frames.push((*t_ms, phrase_sim));
-            hit.phrase_sim = hit.phrase_sim.max(phrase_sim);
-            for (slot, q) in hit.negative_sims.iter_mut().zip(&vectors[1..]) {
-                *slot = slot.max(sim(q));
+            hit.frames.push((frame.t_ms, frame.sims[0]));
+            hit.phrase_sim = hit.phrase_sim.max(frame.sims[0]);
+            for (slot, sim) in hit.negative_sims.iter_mut().zip(&frame.sims[1..]) {
+                *slot = slot.max(*sim);
             }
         }
         Ok(hits)
     }
+}
+
+/// A `vec0` chunk holds 1,024 frames.
+const CHUNKS_PER_READ: usize = 32;
+
+/// One stored frame and its similarity to the Phrase and each negative.
+struct Scored {
+    shot_ix: i64,
+    t_ms: u64,
+    sims: Vec<f32>,
+}
+
+/// An int8 frame's similarity to each unit vector of `queries`.
+fn similarities(vec: &[u8], queries: &[Vec<f32>]) -> Vec<f32> {
+    let norm = vec
+        .iter()
+        .map(|&x| i32::from(x as i8) * i32::from(x as i8))
+        .sum::<i32>();
+    let norm = (norm as f32).sqrt();
+    queries
+        .iter()
+        .map(|q| {
+            if norm == 0.0 || q.len() != vec.len() {
+                return 0.0;
+            }
+            q.iter()
+                .zip(vec)
+                .map(|(a, &b)| a * f32::from(b as i8))
+                .sum::<f32>()
+                / norm
+        })
+        .collect()
 }
 
 fn draw(shots: &[ShotHit], n: usize, seed: u64) -> Vec<ShotHit> {

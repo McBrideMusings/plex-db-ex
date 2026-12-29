@@ -1005,6 +1005,37 @@ impl Tab {
         Ok(out)
     }
 
+    /// Each title's video files as the library names them, by part; an extra's is `EXTRA_PART`.
+    fn files(&self, ids: &[String]) -> Result<HashMap<(String, i64), String>, ExploreError> {
+        let mut out = HashMap::new();
+        let conn = self.store()?;
+        for chunk in ids.chunks(500) {
+            let marks = vec!["?"; chunk.len()].join(",");
+            let mut stmt = conn.prepare(&format!(
+                "SELECT item_id, part_id, file FROM media_part WHERE item_id IN ({marks})"
+            ))?;
+            let rows = stmt.query_map(params_from_iter(chunk.iter()), |row| {
+                Ok(((row.get::<_, String>(0)?, row.get(1)?), row.get(2)?))
+            })?;
+            for row in rows {
+                let (part, file) = row?;
+                out.insert(part, file);
+            }
+            let mut stmt = conn.prepare(&format!(
+                "SELECT item_id, path FROM extra_file WHERE item_id IN ({marks}) \
+                 AND primary_file = 1 AND missing_since IS NULL"
+            ))?;
+            let rows = stmt.query_map(params_from_iter(chunk.iter()), |row| {
+                Ok(((row.get(0)?, EXTRA_PART), row.get(1)?))
+            })?;
+            for row in rows {
+                let (part, file) = row?;
+                out.insert(part, file);
+            }
+        }
+        Ok(out)
+    }
+
     /// Every title the Frame index can search: the pool of a search given none.
     fn indexed(&self) -> Result<Vec<String>, ExploreError> {
         Ok(self
@@ -1268,6 +1299,7 @@ impl Tab {
             .collect();
         let titles = self.titles(&shown)?;
         let parts = self.parts(&shown)?;
+        let files = self.files(&shown)?;
         let rows = keep
             .iter()
             .map(|(rank, shot)| {
@@ -1303,6 +1335,15 @@ impl Tab {
                         parts
                             .get(&shot.item_id)
                             .map_or(Json::Null, |p| Json::Int(*p)),
+                    ),
+                    (
+                        "file",
+                        Json::opt_str(
+                            parts
+                                .get(&shot.item_id)
+                                .and_then(|part| files.get(&(shot.item_id.clone(), *part)))
+                                .cloned(),
+                        ),
                     ),
                     ("in_ms", Json::Uint(shot.in_ms)),
                     ("out_ms", Json::Uint(shot.out_ms)),
