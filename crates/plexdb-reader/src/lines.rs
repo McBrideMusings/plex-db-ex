@@ -261,7 +261,8 @@ pub fn search(
     if words.is_empty() {
         return Ok(vec![]);
     }
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    // Writable, though only read: a write that was killed leaves a journal SQLite must roll back first.
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     conn.busy_timeout(std::time::Duration::from_secs(10))?;
     // The index matches the phrase itself, so a quote of common words is not lost among
     // the many blocks that merely hold them.
@@ -328,6 +329,26 @@ mod tests {
             mtime: 1,
             size: 2,
         }
+    }
+
+    #[test]
+    fn a_quote_is_found_after_a_write_was_killed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lines.db");
+        let conn = open_writer(&path).unwrap();
+        replace(&conn, &subtitle("/a.srt", "tt1"), SRT).unwrap();
+        // A one-page cache pushes the open write into the file, as a long harvest does.
+        conn.execute_batch("PRAGMA cache_size=1; BEGIN").unwrap();
+        for n in 0..500 {
+            let sql = "INSERT INTO subtitle(path, item_id, video, mtime, size) VALUES (?1,'x',?2,1,1)";
+            conn.execute(sql, [format!("/{n}"), "v".repeat(500)]).unwrap();
+        }
+        // What a killed process leaves behind: the half-written file and its journal.
+        let killed = dir.path().join("killed.db");
+        std::fs::copy(&path, &killed).unwrap();
+        std::fs::copy(dir.path().join("lines.db-journal"), dir.path().join("killed.db-journal")).unwrap();
+
+        assert_eq!(search(&killed, "turbo time", None, 5).unwrap().len(), 1);
     }
 
     #[test]
